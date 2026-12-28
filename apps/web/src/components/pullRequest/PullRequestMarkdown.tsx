@@ -278,8 +278,11 @@ export function PullRequestMarkdown({
   /** `markerOffset` is into `text`. Checkboxes stay read-only without it. */
   onTaskListChange?: ((input: { markerOffset: number; checked: boolean }) => void) | undefined;
 }) {
-  const segments = splitPullRequestBody(text);
   const context = useContext(PullRequestMarkdownContext);
+  const segments = splitPullRequestBody(
+    text,
+    context?.extensions.changeRequest ?? context?.extensions.mediaPage,
+  );
   const resolvedThreadRef = threadRef ?? context?.threadRef ?? undefined;
   return (
     <div

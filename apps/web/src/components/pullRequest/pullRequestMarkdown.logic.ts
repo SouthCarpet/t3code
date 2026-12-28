@@ -1,4 +1,7 @@
-import { changeRequestReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
+import {
+  changeRequestReferenceAutolinker,
+  resolveChangeRequestMediaUrl,
+} from "@t3tools/client-runtime/pull-request-references";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type { Nodes } from "hast";
 
@@ -28,8 +31,13 @@ const FOOTNOTE_PREFIX_MAX_ADDED_LENGTH = 256 * 1024;
  * leads with one-line stubs and the citations before it, so numbers and ids match the whole body,
  * and one trailing segment renders the body's notes.
  */
-export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBodySegment> {
-  const segments = splitBody(body, markdownReferenceDefinitions);
+export function splitPullRequestBody(
+  body: string,
+  page?: MarkdownExtensions["mediaPage"],
+): ReadonlyArray<PullRequestBodySegment> {
+  const segments = splitBody(body, markdownReferenceDefinitions, undefined, (url) =>
+    page ? resolveChangeRequestMediaUrl(url, page) : url,
+  );
   if ((segments.length < 2 && segments[0]?.kind !== "table") || !body.includes("[^"))
     return segments;
   const labels = markdownFootnoteLabels(body);

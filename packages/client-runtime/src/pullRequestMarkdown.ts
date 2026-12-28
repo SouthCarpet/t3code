@@ -88,6 +88,8 @@ function videoTagSource(html: string): string | undefined {
   return undefined;
 }
 
+/** How Forgejo writes an upload. `//host` is another server, GitHub's `../` a page, not a video. */
+const ROOT_PATH_PATTERN = /^\/(?![/\\]).*$/su;
 const STANDALONE_VIDEO_TAG_PATTERN = /^\s*<video\b/iu;
 const VIDEO_TAG_END_PATTERN = /<\/video>\s*$/iu;
 const VIDEO_TAG_CLOSE_PATTERN = /<\/video>/iu;
@@ -313,6 +315,7 @@ function tableRows(
   html: string,
   htmlOffset: number,
   resolveUrl: ((url: string) => string) | undefined,
+  resolveTagUrl: ((url: string) => string) | undefined,
 ): TableRows | null {
   const rows: PullRequestBodyTableCell[][] = [];
   let row: PullRequestBodyTableCell[] | null = null;
@@ -331,7 +334,7 @@ function tableRows(
         return null;
       row!.push({
         header: tag === "th",
-        segments: splitBodyAt(content, htmlOffset + cell.contentStart, resolveUrl),
+        segments: splitBodyAt(content, htmlOffset + cell.contentStart, resolveUrl, resolveTagUrl),
       });
       cell = null;
     } else {
@@ -367,6 +370,7 @@ function mediaTableAt(
   start: number,
   startOffset: number,
   resolveUrl: ((url: string) => string) | undefined,
+  resolveTagUrl: ((url: string) => string) | undefined,
 ): { end: number; rows: TableRows | null } {
   const lastCandidate = Math.min(start + TABLE_MAX_LINES, lines.length) - 1;
   let depth = 0;
@@ -380,7 +384,8 @@ function mediaTableAt(
   }
   if (depth !== 0 || !TABLE_END_PATTERN.test(lines[end]!)) return { end, rows: null };
   // Lifting attachment links out of a table's cells would tear the table apart.
-  const rows = tableRows(lines.slice(start, end + 1).join("\n"), startOffset, resolveUrl);
+  const html = lines.slice(start, end + 1).join("\n");
+  const rows = tableRows(html, startOffset, resolveUrl, resolveTagUrl);
   const hasMedia = rows?.some((cells) =>
     cells.some((cell) => cell.segments.some((segment) => segment.kind === "attachment")),
   );
@@ -439,14 +444,16 @@ function segmentsWithReferences(segments: ReadonlyArray<PullRequestBodySegment>)
 
 /**
  * `resolveUrl` resolves the forge's root-relative links. With it, a video written as an image, as
- * GitLab writes its uploads, is lifted too: a native image view cannot play one.
+ * GitLab writes its uploads, is lifted too: a native image view cannot play one. A client whose
+ * images play video passes only `resolveTagUrl`, for a `<video>` tag as Forgejo writes it.
  */
 export function splitPullRequestBody(
   body: string,
   findDefinitions: FindReferenceDefinitions,
   resolveUrl?: (url: string) => string,
+  resolveTagUrl = resolveUrl,
 ): ReadonlyArray<PullRequestBodySegment> {
-  const segments = splitBodyAt(body, 0, resolveUrl);
+  const segments = splitBodyAt(body, 0, resolveUrl, resolveTagUrl);
   // One markdown segment is the whole body, which resolves its own references.
   const whole = segments.length === 1 && segments[0]!.kind === "markdown";
   if (whole || !body.includes("]:")) return segments;
@@ -473,6 +480,7 @@ function splitBodyAt(
   body: string,
   baseOffset: number,
   resolveUrl: ((url: string) => string) | undefined,
+  resolveTagUrl: ((url: string) => string) | undefined,
 ): ReadonlyArray<PullRequestBodySegment> {
   const segments: PullRequestBodySegment[] = [];
   const markdown: string[] = [];
@@ -622,7 +630,7 @@ function splitBodyAt(
     }
 
     if (index > tableScannedThrough && TABLE_START_PATTERN.test(line)) {
-      const table = mediaTableAt(lines, index, lineStart, resolveUrl);
+      const table = mediaTableAt(lines, index, lineStart, resolveUrl, resolveTagUrl);
       tableScannedThrough = table.end;
       if (table.rows !== null) {
         flushMarkdown();
@@ -672,13 +680,13 @@ function splitBodyAt(
     const source = VIDEO_TAG_END_PATTERN.test(lines[cursor]!)
       ? videoTagSource(lines.slice(index, cursor + 1).join("\n"))
       : undefined;
-    if (source !== undefined && webUrl(source) !== null) {
+    const url = source?.replace(ROOT_PATH_PATTERN, (path) => resolveTagUrl?.(path) ?? path);
+    if (url !== undefined && webUrl(url) !== null) {
       flushMarkdown();
       segments.push({
         id: `attachment:${segments.length}`,
         kind: "attachment",
-        url: source,
-
+        url,
         media: "video",
       });
       for (; index < cursor; index += 1) lineStart += lines[index]!.length + 1;
