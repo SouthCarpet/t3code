@@ -323,7 +323,6 @@ function tableRows(
   html: string,
   htmlOffset: number,
   resolveUrl: ((url: string) => string) | undefined,
-  resolveTagUrl: ((url: string) => string) | undefined,
 ): TableRows | null {
   const rows: PullRequestBodyTableCell[][] = [];
   let row: PullRequestBodyTableCell[] | null = null;
@@ -342,7 +341,7 @@ function tableRows(
         return null;
       row!.push({
         header: tag === "th",
-        segments: splitBodyAt(content, htmlOffset + cell.contentStart, resolveUrl, resolveTagUrl),
+        segments: splitBodyAt(content, htmlOffset + cell.contentStart, resolveUrl),
       });
       cell = null;
     } else {
@@ -378,7 +377,6 @@ function mediaTableAt(
   start: number,
   startOffset: number,
   resolveUrl: ((url: string) => string) | undefined,
-  resolveTagUrl: ((url: string) => string) | undefined,
 ): { end: number; rows: TableRows | null } {
   const lastCandidate = Math.min(start + TABLE_MAX_LINES, lines.length) - 1;
   let depth = 0;
@@ -392,8 +390,7 @@ function mediaTableAt(
   }
   if (depth !== 0 || !TABLE_END_PATTERN.test(lines[end]!)) return { end, rows: null };
   // Lifting attachment links out of a table's cells would tear the table apart.
-  const html = lines.slice(start, end + 1).join("\n");
-  const rows = tableRows(html, startOffset, resolveUrl, resolveTagUrl);
+  const rows = tableRows(lines.slice(start, end + 1).join("\n"), startOffset, resolveUrl);
   const hasMedia = rows?.some((cells) =>
     cells.some((cell) => cell.segments.some((segment) => segment.kind === "attachment")),
   );
@@ -488,7 +485,7 @@ function splitBodyAt(
   body: string,
   baseOffset: number,
   resolveUrl: ((url: string) => string) | undefined,
-  resolveTagUrl: ((url: string) => string) | undefined,
+  resolveTagUrl?: (url: string) => string,
 ): ReadonlyArray<PullRequestBodySegment> {
   const segments: PullRequestBodySegment[] = [];
   const markdown: string[] = [];
@@ -638,7 +635,7 @@ function splitBodyAt(
     }
 
     if (index > tableScannedThrough && TABLE_START_PATTERN.test(line)) {
-      const table = mediaTableAt(lines, index, lineStart, resolveUrl, resolveTagUrl);
+      const table = mediaTableAt(lines, index, lineStart, resolveUrl);
       tableScannedThrough = table.end;
       if (table.rows !== null) {
         flushMarkdown();
@@ -685,8 +682,18 @@ function splitBodyAt(
     while (cursor < lastCandidate && !VIDEO_TAG_CLOSE_PATTERN.test(lines[cursor]!)) {
       cursor += 1;
     }
+    // A player cuts the Markdown in two, so a path from the root counts only at the line start,
+    // between blank lines and outside an HTML table: elsewhere the cut breaks more of the text.
+    const standsAlone =
+      line.startsWith("<") &&
+      index > tableScannedThrough &&
+      BLANK_LINE_PATTERN.test(lines[index - 1] ?? "") &&
+      BLANK_LINE_PATTERN.test(lines[cursor + 1] ?? "");
     const url = VIDEO_TAG_END_PATTERN.test(lines[cursor]!)
-      ? videoTagUrl(lines.slice(index, cursor + 1).join("\n"), resolveTagUrl)
+      ? videoTagUrl(
+          lines.slice(index, cursor + 1).join("\n"),
+          standsAlone ? resolveTagUrl : undefined,
+        )
       : undefined;
     if (url !== undefined && webUrl(url) !== null) {
       flushMarkdown();
