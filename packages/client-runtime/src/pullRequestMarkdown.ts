@@ -76,20 +76,28 @@ const VIDEO_SOURCE_TAG_PATTERN =
 const HTML_ATTRIBUTE_PATTERN = /([^\s"'=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`]+)))?/gu;
 const HTML_AMPERSAND_REFERENCE_PATTERN = /&(?:amp|AMP|#0*38|#[xX]0*26);/gu;
 
-function videoTagSource(html: string): string | undefined {
+/** A player replaces the whole block, so a path from the root counts only in a block of one video. */
+function videoTagUrl(html: string, resolveUrl?: (url: string) => string): string | undefined {
   for (const tag of html.matchAll(VIDEO_SOURCE_TAG_PATTERN)) {
     if (tag[1] === undefined) continue;
     for (const attribute of tag[1].matchAll(HTML_ATTRIBUTE_PATTERN)) {
       if (attribute[1]!.toLowerCase() !== "src") continue;
       const value = attribute[2] ?? attribute[3] ?? attribute[4];
-      if (value) return value.replace(HTML_AMPERSAND_REFERENCE_PATTERN, "&");
+      if (!value) continue;
+      const source = value.replace(HTML_AMPERSAND_REFERENCE_PATTERN, "&");
+      return ROOT_PATH_PATTERN.test(source) && SINGLE_VIDEO_PATTERN.test(html)
+        ? resolveUrl?.(source)
+        : source;
     }
   }
   return undefined;
 }
 
-/** How Forgejo writes an upload. `//host` is another server, GitHub's `../` a page, not a video. */
-const ROOT_PATH_PATTERN = /^\/(?![/\\]).*$/su;
+/** `//host` is another server, also with a tab or line break inside, which URL parsing drops. */
+const ROOT_PATH_PATTERN = /^\/(?![\t\r\n]*[/\\])/u;
+/** No second `<video>` or `</video>`, and no comment that is still open at the end. */
+const SINGLE_VIDEO_PATTERN =
+  /^\s*<video\b(?:<!--(?:(?!-->|<\/video\b).)*-->|(?!<!--|<\/?video\b).)*<\/video>\s*$/isu;
 const STANDALONE_VIDEO_TAG_PATTERN = /^\s*<video\b/iu;
 const VIDEO_TAG_END_PATTERN = /<\/video>\s*$/iu;
 const VIDEO_TAG_CLOSE_PATTERN = /<\/video>/iu;
@@ -677,10 +685,9 @@ function splitBodyAt(
     while (cursor < lastCandidate && !VIDEO_TAG_CLOSE_PATTERN.test(lines[cursor]!)) {
       cursor += 1;
     }
-    const source = VIDEO_TAG_END_PATTERN.test(lines[cursor]!)
-      ? videoTagSource(lines.slice(index, cursor + 1).join("\n"))
+    const url = VIDEO_TAG_END_PATTERN.test(lines[cursor]!)
+      ? videoTagUrl(lines.slice(index, cursor + 1).join("\n"), resolveTagUrl)
       : undefined;
-    const url = source?.replace(ROOT_PATH_PATTERN, (path) => resolveTagUrl?.(path) ?? path);
     if (url !== undefined && webUrl(url) !== null) {
       flushMarkdown();
       segments.push({
